@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TradeBot — Alpaca Trading Desk</title>
+  <link rel="stylesheet" href="/static/styles.css?v=5" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header / Account KPIs / Global Controls -->
+    <header class="topbar card">
+      <div class="topbar-left">
+        <div class="brand">
+          <span id="connDot" class="dot dot-muted"></span>
+          <span class="brand-title">TradeBot</span>
+        </div>
+        <nav class="view-switcher" aria-label="Interface views">
+          <button id="navMainBtn" type="button" class="view-tab active">Dashboard</button>
+          <button id="navDualEmaBtn" type="button" class="view-tab">21/89 EMA Strategy</button>
+        </nav>
+        <span id="modeBadge" class="badge badge-warn">PAPER MODE</span>
+        <button id="engineBtn" class="btn btn-primary btn-sm">Engine: STOPPED</button>
+        <div id="sandboxControls" class="sandbox-group hidden">
+          <button id="tick1Btn" class="btn btn-secondary btn-sm" title="Advance simulated market by 1 candle">+1 Candle</button>
+          <button id="tick5Btn" class="btn btn-secondary btn-sm" title="Advance simulated market by 5 candles">+5 Candles</button>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <div class="kpi">
+          <span class="kpi-label">Equity</span>
+          <span id="kpiEquity" class="kpi-val mono">--</span>
+        </div>
+        <div class="kpi">
+          <span class="kpi-label">Buying Power</span>
+          <span id="kpiBuyingPower" class="kpi-val mono">--</span>
+        </div>
+        <div class="kpi">
+          <span class="kpi-label">Day P&amp;L</span>
+          <span id="kpiDayPnl" class="kpi-val mono">--</span>
+        </div>
+        <div class="kpi">
+          <span class="kpi-label">US Market</span>
+          <span id="kpiClock" class="kpi-val">--</span>
+        </div>
+        <button id="themeBtn" class="btn btn-ghost btn-sm" title="Toggle Dark/Light Theme">Theme</button>
+        <button id="killBtn" class="btn btn-danger-outline btn-sm">KILL SWITCH: OFF</button>
+      </div>
+    </header>
+
+    <!-- Main 3-Column Workspace (Existing Dashboard — Untouched) -->
+    <div id="viewMain" class="view-section">
+    <main class="workspace">
+      <!-- Left: Saved Strategy Rules -->
+      <aside class="panel card sidebar">
+        <div class="panel-header">
+          <h2>Strategy Rules</h2>
+          <button id="newRuleBtn" class="btn btn-primary btn-xs">+ New Rule</button>
+        </div>
+        <div id="ruleList" class="rule-list"></div>
+        <div class="sidebar-footer">
+          <div class="kv"><span>Max Order Notional</span><span id="riskMaxNotional" class="mono">--</span></div>
+          <div class="kv"><span>Max Order Qty</span><span id="riskMaxQty" class="mono">--</span></div>
+          <div class="kv"><span>Live Updates WS</span><span id="wsState" class="text-muted">Connecting...</span></div>
+        </div>
+      </aside>
+
+      <!-- Center: Candlestick + EMA Chart -->
+      <section class="panel card chart-panel">
+        <div class="chart-header">
+          <div class="chart-title-group">
+            <span id="chartSymbol" class="symbol-big mono">GLD</span>
+            <span id="chartAssetBadge" class="badge badge-neutral">STOCK/ETF</span>
+            <span id="chartSourceBadge" class="badge badge-info">ALPACA</span>
+            <span id="chartPrice" class="price-big mono">--</span>
+            <span id="chartEmaVal" class="ema-readout mono">EMA(21): --</span>
+          </div>
+          <div class="chart-controls">
+            <div id="tfGroup" class="tf-group">
+              <button data-tf="1Min" class="tf-btn">1m</button>
+              <button data-tf="5Min" class="tf-btn">5m</button>
+              <button data-tf="15Min" class="tf-btn">15m</button>
+              <button data-tf="30Min" class="tf-btn active">30m</button>
+              <button data-tf="1Hour" class="tf-btn">1h</button>
+              <button data-tf="4Hour" class="tf-btn">4h</button>
+              <button data-tf="1Day" class="tf-btn">1D</button>
+            </div>
+            <label class="inline-check" title="Preview with synthetic candles (useful offline)">
+              <input id="chkSynthetic" type="checkbox" />
+              <span>Sim Data</span>
+            </label>
+            <button id="refreshChartBtn" class="btn btn-ghost btn-xs">Refresh</button>
+          </div>
+        </div>
+
+        <div class="chart-wrap">
+          <canvas id="priceChart"></canvas>
+          <div id="chartTooltip" class="chart-tooltip hidden mono"></div>
+        </div>
+
+        <div class="chart-footer">
+          <div class="legend">
+            <span><i class="swatch swatch-ema"></i><span id="legendEma">EMA(21)</span></span>
+            <span><i class="swatch swatch-buy"></i>Buy Signal</span>
+            <span><i class="swatch swatch-sell"></i>Sell Signal</span>
+            <span id="signalCount" class="mono text-muted"></span>
+          </div>
+          <div class="chart-actions">
+            <button id="evalNowBtn" class="btn btn-secondary btn-xs">Eval Rule Now</button>
+            <button id="runSimBtn" class="btn btn-primary btn-xs">Run Backtest</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: Strategy Editor & Manual Order -->
+      <aside class="panel card right-panel">
+        <div class="tabs">
+          <button id="rtabStrategy" class="tab active">Strategy Setup</button>
+          <button id="rtabManual" class="tab">Manual Order</button>
+        </div>
+
+        <!-- Generic Strategy Editor -->
+        <form id="strategyForm" class="form-stack">
+          <label class="field">
+            <span>Rule Name</span>
+            <input id="fName" type="text" placeholder="e.g. Gold ETF 30m 21 EMA" />
+          </label>
+
+          <div class="grid-2">
+            <label class="field ticker-field">
+              <span>Symbol (search ticker or name)</span>
+              <input id="fSymbol" type="text" class="mono uppercase" placeholder="Search e.g. gold, GLD, BTC" autocomplete="off" required />
+              <div id="fSymbolDropdown" class="ticker-dropdown hidden"></div>
+            </label>
+            <label class="field">
+              <span>Asset Class</span>
+              <select id="fAsset">
+                <option value="us_equity">Stock / ETF</option>
+                <option value="crypto">Crypto</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="grid-2">
+            <label class="field">
+              <span>Timeframe</span>
+              <select id="fTimeframe">
+                <option value="1Min">1 Min</option>
+                <option value="5Min">5 Min</option>
+                <option value="15Min">15 Min</option>
+                <option value="30Min" selected>30 Min</option>
+                <option value="1Hour">1 Hour</option>
+                <option value="4Hour">4 Hour</option>
+                <option value="1Day">1 Day</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>EMA Period</span>
+              <input id="fEma" type="number" min="2" max="300" value="21" class="mono" required />
+            </label>
+          </div>
+
+          <label class="field">
+            <span>Trigger Rule</span>
+            <select id="fTrigger">
+              <option value="touch">Hit / Touch EMA (bullish/bearish)</option>
+              <option value="cross">Cross Above / Below EMA</option>
+              <option value="touch_reverse">Pullback / Resistance Bounce on EMA</option>
+            </select>
+          </label>
+
+          <div class="grid-2">
+            <label class="field">
+              <span>Action Mode</span>
+              <select id="fAction">
+                <option value="both">Buy &amp; Sell</option>
+                <option value="buy_only">Buy Only</option>
+                <option value="sell_only">Sell Only</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Hit Tolerance (%)</span>
+              <input id="fTol" type="number" step="0.05" min="0" max="10" value="0.15" class="mono" />
+            </label>
+          </div>
+
+          <div class="grid-2">
+            <label class="field">
+              <span>Sizing Mode</span>
+              <select id="fSizeMode">
+                <option value="notional">USD Notional ($)</option>
+                <option value="qty">Shares / Qty</option>
+                <option value="pct_equity">% of Equity</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Order Amount</span>
+              <input id="fAmount" type="number" step="any" min="0.0001" value="500" class="mono" required />
+            </label>
+          </div>
+
+          <div class="grid-3">
+            <label class="field">
+              <span>Stop Loss %</span>
+              <input id="fSl" type="number" step="0.1" min="0" max="50" value="1.5" class="mono" />
+            </label>
+            <label class="field">
+              <span>Take Profit %</span>
+              <input id="fTp" type="number" step="0.1" min="0" max="200" value="3.0" class="mono" />
+            </label>
+            <label class="field">
+              <span>Cooldown</span>
+              <input id="fCooldown" type="number" min="1" max="100" value="2" class="mono" />
+            </label>
+          </div>
+
+          <div class="check-group">
+            <label class="inline-check">
+              <input id="fCloseOnly" type="checkbox" checked />
+              <span>Evaluate on closed candle</span>
+            </label>
+            <label class="inline-check">
+              <input id="fDryRun" type="checkbox" checked />
+              <span>Dry-Run (log signals only, no orders)</span>
+            </label>
+          </div>
+
+          <div class="grid-2 form-actions">
+            <button type="submit" class="btn btn-secondary">Save Rule</button>
+            <button type="button" id="toggleRuleBtn" class="btn btn-primary">Enable Rule</button>
+          </div>
+          <button type="button" id="deleteRuleBtn" class="btn btn-ghost btn-xs text-danger">Delete Rule</button>
+        </form>
+
+        <!-- Manual Order Form -->
+        <form id="manualForm" class="form-stack hidden">
+          <div class="grid-2">
+            <label class="field ticker-field">
+              <span>Symbol (search ticker or name)</span>
+              <input id="mSymbol" type="text" class="mono uppercase" value="GLD" autocomplete="off" required />
+              <div id="mSymbolDropdown" class="ticker-dropdown hidden"></div>
+            </label>
+            <label class="field">
+              <span>Order Type</span>
+              <select id="mType">
+                <option value="market">Market</option>
+                <option value="limit">Limit</option>
+                <option value="stop">Stop</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="grid-2">
+            <label class="field">
+              <span>Size By</span>
+              <select id="mSizeBy">
+                <option value="notional">USD Notional ($)</option>
+                <option value="qty">Shares / Qty</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Value</span>
+              <input id="mValue" type="number" step="any" min="0.0001" value="100" class="mono" required />
+            </label>
+          </div>
+
+          <div class="grid-2">
+            <label class="field">
+              <span>Time in Force</span>
+              <select id="mTif">
+                <option value="day">DAY (Stocks)</option>
+                <option value="gtc">GTC (Stocks/Crypto)</option>
+                <option value="ioc">IOC</option>
+              </select>
+            </label>
+            <label id="mPriceWrap" class="field hidden">
+              <span id="mPriceLabel">Limit Price</span>
+              <input id="mPrice" type="number" step="any" min="0.0001" class="mono" />
+            </label>
+          </div>
+
+          <div class="grid-2 form-actions">
+            <button type="button" id="mBuyBtn" class="btn btn-buy">BUY</button>
+            <button type="button" id="mSellBtn" class="btn btn-sell">SELL</button>
+          </div>
+          <p class="helper-text">All manual orders pass through the Risk Guard and Kill Switch.</p>
+        </form>
+      </aside>
+    </main>
+
+    <!-- Bottom Panel: Positions, Orders, Backtest Results, Live Log -->
+    <section class="panel card bottom-panel">
+      <div class="bottom-header">
+        <div class="tabs">
+          <button data-btab="positions" class="tab active">Positions <span id="cntPos" class="tab-cnt">0</span></button>
+          <button data-btab="orders" class="tab">Orders <span id="cntOrd" class="tab-cnt">0</span></button>
+          <button data-btab="sim" class="tab">Backtest / Simulator</button>
+          <button data-btab="logs" class="tab">Live Signal Log <span id="cntLogs" class="tab-cnt">0</span></button>
+        </div>
+        <div id="bottomActions" class="bottom-actions">
+          <button id="refreshDataBtn" class="btn btn-ghost btn-xs">Refresh</button>
+        </div>
+      </div>
+
+      <div id="btab-positions" class="tab-body">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Symbol</th><th>Qty</th><th>Avg Entry</th><th>Current</th>
+                <th>Market Value</th><th>Unrealized P&amp;L</th><th class="right">Action</th>
+              </tr>
+            </thead>
+            <tbody id="positionsBody" class="mono"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="btab-orders" class="tab-body hidden">
+        <div class="subbar">
+          <div class="inline-group">
+            <label class="inline-label">Filter:
+              <select id="orderStatusFilter">
+                <option value="all">All</option>
+                <option value="open">Open</option>
+                <option value="closed">Closed</option>
+              </select>
+            </label>
+          </div>
+          <button id="cancelAllOrdersBtn" class="btn btn-danger-outline btn-xs">Cancel All Open</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Time</th><th>Symbol</th><th>Side</th><th>Type</th>
+                <th>Qty / Notional</th><th>Fill Price</th><th>Status</th><th class="right">Action</th>
+              </tr>
+            </thead>
+            <tbody id="ordersBody" class="mono"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="btab-sim" class="tab-body hidden">
+        <div class="subbar">
+          <div class="inline-group">
+            <label class="inline-label">Bars:
+              <input id="simBars" type="number" min="40" max="600" value="180" class="mono input-sm" />
+            </label>
+            <label class="inline-check">
+              <input id="simSynthetic" type="checkbox" />
+              <span>Use Synthetic Test Data</span>
+            </label>
+          </div>
+          <button id="simRunBtn2" class="btn btn-primary btn-xs">Run Backtest on Selected Rule</button>
+        </div>
+        <div id="simSummary" class="sim-kpis">Run a backtest to review historical / simulated performance for the active rule.</div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Entry Time</th><th>Exit Time</th><th>Entry</th><th>Exit</th>
+                <th>Qty</th><th>P&amp;L</th><th>Exit Reason</th>
+              </tr>
+            </thead>
+            <tbody id="simTradesBody" class="mono"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="btab-logs" class="tab-body hidden">
+        <div id="logsBody" class="logs-list mono"></div>
+      </div>
+    </section>
+    </div>
+
+    <!-- Separate Dedicated View: 21/89 EMA Slope Pullback Strategy -->
+    <section id="viewDualEma" class="view-section hidden">
+      <!-- Saved 21/89 Rules Strip -->
+      <div class="card dual-rules-bar">
+        <div class="dual-rules-left">
+          <span class="dual-section-label">21/89 EMA Rules</span>
+          <div id="deRulePills" class="dual-rule-pills"></div>
+        </div>
+        <button id="deNewBtn" type="button" class="btn btn-primary btn-xs">+ New 21/89 Rule</button>
+      </div>
+
+      <!-- 2-Column Focused Workspace: Chart + Minimal Strategy Form -->
+      <div class="dual-workspace">
+        <!-- Chart Panel -->
+        <section class="panel card">
+          <div class="chart-header">
+            <div class="chart-title-group">
+              <span id="deChartSymbol" class="symbol-big mono">GLD</span>
+              <span id="deChartSource" class="badge badge-ok">ALPACA DATA</span>
+              <span id="deChartPrice" class="price-big mono">--</span>
+              <span id="deFastVal" class="ema-readout mono">EMA(21): --</span>
+              <span id="deSlowVal" class="ema-slow-readout mono">EMA(89): --</span>
+              <span id="deSlopeBadge" class="badge badge-neutral">89 EMA: --</span>
+            </div>
+            <div class="chart-controls">
+              <label class="inline-check" title="Preview with synthetic test candles">
+                <input id="deSynthetic" type="checkbox" />
+                <span>Sim Data</span>
+              </label>
+              <button id="deRefreshBtn" type="button" class="btn btn-ghost btn-xs">Refresh</button>
+            </div>
+          </div>
+
+          <div class="chart-wrap">
+            <canvas id="deChartCanvas"></canvas>
+            <div id="deChartTooltip" class="chart-tooltip hidden mono"></div>
+          </div>
+
+          <div class="chart-footer">
+            <div class="legend">
+              <span><i class="swatch swatch-ema"></i><span id="deLegendFast">EMA(21)</span></span>
+              <span><i class="swatch swatch-ema-slow"></i><span id="deLegendSlow">EMA(89)</span></span>
+              <span><i class="swatch swatch-buy"></i>Buy (89↑ + 21 Hit)</span>
+              <span><i class="swatch swatch-sell"></i>Sell (89↓ + 21 Hit)</span>
+              <span><i class="swatch swatch-stop"></i>Stop Level</span>
+              <span id="deSignalCount" class="mono text-muted"></span>
+            </div>
+            <div class="chart-actions">
+              <button id="deEvalBtn" type="button" class="btn btn-secondary btn-xs">Eval Now</button>
+              <button id="deSimBtn" type="button" class="btn btn-primary btn-xs">Run Backtest</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Minimal Strategy Settings (ONLY elements needed for 21/89 EMA Pullback) -->
+        <aside class="panel card">
+          <div class="panel-header">
+            <h2>21 / 89 EMA Rule Setup</h2>
+            <span id="deStatusPill" class="pill">PAUSED</span>
+          </div>
+
+          <div class="dual-rule-summary">
+            <div><strong class="text-up">BUY:</strong> 89 EMA sloped <strong>UP</strong> + price hits 21 EMA (fixed point stop)</div>
+            <div><strong class="text-down">SELL:</strong> 89 EMA sloped <strong>DOWN</strong> + price hits 21 EMA</div>
+          </div>
+
+          <form id="deForm" class="form-stack">
+            <div class="grid-2">
+              <label class="field ticker-field">
+                <span>Ticker (search)</span>
+                <input id="deSymbol" type="text" class="mono uppercase" placeholder="Search ticker e.g. GLD" autocomplete="off" required />
+                <div id="deSymbolDropdown" class="ticker-dropdown hidden"></div>
+              </label>
+              <label class="field">
+                <span>Timeframe</span>
+                <select id="deTimeframe">
+                  <option value="1Min">1 Min</option>
+                  <option value="5Min">5 Min</option>
+                  <option value="15Min">15 Min</option>
+                  <option value="30Min" selected>30 Min</option>
+                  <option value="1Hour">1 Hour</option>
+                  <option value="4Hour">4 Hour</option>
+                  <option value="1Day">1 Day</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="grid-2">
+              <label class="field">
+                <span>Hit EMA (Fast)</span>
+                <input id="deFastEma" type="number" min="2" max="200" value="21" class="mono" required />
+              </label>
+              <label class="field">
+                <span>Slope EMA (Slow)</span>
+                <input id="deSlowEma" type="number" min="5" max="400" value="89" class="mono" required />
+              </label>
+            </div>
+
+            <div class="grid-3">
+              <label class="field">
+                <span>Stop (Points)</span>
+                <input id="deStopPts" type="number" step="any" min="0" value="20" class="mono" required />
+              </label>
+              <label class="field">
+                <span>Slope Bars</span>
+                <input id="deSlopeBars" type="number" min="1" max="30" value="3" class="mono" required />
+              </label>
+              <label class="field">
+                <span>Hit Tol. (%)</span>
+                <input id="deTol" type="number" step="0.05" min="0" max="10" value="0.15" class="mono" required />
+              </label>
+            </div>
+            <div id="deStopPreview" class="helper-text mono">Stop preview: --</div>
+
+            <div class="grid-2">
+              <label class="field">
+                <span>Order Size Mode</span>
+                <select id="deSizeMode">
+                  <option value="notional">USD Notional ($)</option>
+                  <option value="qty">Shares / Qty</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Order Amount</span>
+                <input id="deAmount" type="number" step="any" min="0.0001" value="500" class="mono" required />
+              </label>
+            </div>
+
+            <label class="field">
+              <span>When 89 EMA Down + 21 EMA Hit</span>
+              <select id="deAllowShort">
+                <option value="false">Sell / Close Long Position</option>
+                <option value="true">Sell / Close Long &amp; Open Short (Stocks)</option>
+              </select>
+            </label>
+
+            <div class="check-group">
+              <label class="inline-check">
+                <input id="deCloseOnly" type="checkbox" checked />
+                <span>Evaluate on closed candle</span>
+              </label>
+              <label class="inline-check">
+                <input id="deDryRun" type="checkbox" checked />
+                <span>Dry-Run (log signals only, no live orders)</span>
+              </label>
+            </div>
+
+            <div class="grid-2 form-actions">
+              <button type="submit" class="btn btn-secondary">Save Rule</button>
+              <button type="button" id="deToggleBtn" class="btn btn-primary">Enable Rule</button>
+            </div>
+            <button type="button" id="deDeleteBtn" class="btn btn-ghost btn-xs text-danger">Delete Rule</button>
+          </form>
+        </aside>
+      </div>
+
+      <!-- Compact Backtest Results for 21/89 Strategy -->
+      <section class="panel card">
+        <div class="panel-header">
+          <h2>21 / 89 Backtest Results</h2>
+          <span id="deEvalMessage" class="helper-text mono"></span>
+        </div>
+        <div id="deSimSummary" class="sim-kpis">Click "Run Backtest" to simulate the 21/89 EMA + point-stop strategy on historical or synthetic bars.</div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Entry Time</th><th>Exit Time</th><th>Entry</th><th>Exit</th>
+                <th>Qty</th><th>P&amp;L</th><th>Exit Reason</th>
+              </tr>
+            </thead>
+            <tbody id="deSimBody" class="mono"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+  </div>
+
+  <div id="toastStack" class="toast-stack"></div>
+  <script src="/static/app.js?v=4"></script>
+  <script src="/static/dual_ema.js?v=4"></script>
+</body>
+</html>
